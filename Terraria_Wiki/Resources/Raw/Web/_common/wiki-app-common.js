@@ -320,6 +320,11 @@
         window.pageTitle = result.title;
         document.getElementById(config.headingId).textContent = result.title;
         document.getElementById("mw-content-text").innerHTML = result.content;
+
+        // 离线版：把原站由 Gadget-ajax.js 动态加载的 table.ajax 表格就地展开
+        await loadAjaxTables(document.getElementById("mw-content-text"), navigationId);
+        if (!isCurrentNavigation(navigationId)) return null;
+
         lastModifiedValue = result.lastModified;
         document.getElementById("footer-info-lastmod").textContent =
             (config.lastModifiedPrefix || t('Web.LastEdited', 'This page was last edited on ')) + result.lastModified;
@@ -344,6 +349,117 @@
         initCollapsibles();
         window.parent.postMessage({ type: "event", method: "IframePageReady", data: null }, '*');
         return true;
+    }
+
+    // ============================================================
+    // Ajax 表格（Template:Ajax / MediaWiki:Gadget-ajax.js）
+    //
+    // 原站页面里的 <table class="terraria ajax" data-ajax-source-page="子页面">
+    // 默认只有占位提示和“点击此处载入”，真实内容由站点小工具在点击后向服务器
+    // 请求 action=render 再塞进表格的第一个 td。离线版没有 ResourceLoader，
+    // 这里改为页面渲染后自动向本地数据库读取 data-ajax-source-page 对应的子页面
+    // （已由爬虫下载到同一数据库中），并完全复刻小工具的 DOM 处理：
+    //   · 移除占位提示与 [link] 占位行
+    //   · 把子页面 HTML 放入表格的单元格
+    //   · 移除子页面里的 .ajaxHide（通常是“主条目/子页面导航”）
+    //   · data-ajax-remove-terraria-class="true" 时去掉内层表格的 terraria 类
+    // 子页面未下载时保留原占位提示，里面的链接仍可跳到“另一个页面”查看。
+    // ============================================================
+
+    /**
+     * 把子页面 HTML 填入单个 Ajax 表格。
+     * @param {HTMLTableElement} table table.ajax 元素
+     * @param {string} html 子页面正文 HTML
+     */
+    function applyAjaxTableContent(table, html) {
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        const fragment = template.content;
+
+        // 与 Gadget-ajax.js 一致：去掉子页面中的隐藏/导航辅助块
+        fragment.querySelectorAll('.ajaxHide').forEach(function (el) { el.remove(); });
+
+        const removeTerrariaClass =
+            (table.getAttribute('data-ajax-remove-terraria-class') || '').toLowerCase() === 'true';
+        if (removeTerrariaClass) {
+            fragment.querySelectorAll('.terraria').forEach(function (el) {
+                el.classList.remove('terraria');
+            });
+        }
+
+        // 移除占位提示行
+        table.querySelectorAll('tr.nojs-message').forEach(function (row) { row.remove(); });
+
+        // 与官方小工具一致：优先复用已有 td（通常是 showLinkHere 所在单元格），
+        // 没有就补一行单元格
+        let cell = table.querySelector('td');
+        let row = cell ? cell.closest('tr') : null;
+        if (!cell) {
+            row = document.createElement('tr');
+            cell = document.createElement('td');
+            row.appendChild(cell);
+            (table.tBodies[0] || table).appendChild(row);
+        }
+
+        if (row) row.style.display = '';
+        cell.classList.remove('showLinkHere');
+        cell.innerHTML = '';
+        while (fragment.firstChild) cell.appendChild(fragment.firstChild);
+
+        // 去掉占位模板留下的空表头行（只有一个 &nbsp; 的 th）
+        table.querySelectorAll('tr').forEach(function (tr) {
+            if (tr === row) return;
+            if (tr.querySelector('td, img, a, button, input, select, textarea')) return;
+            const text = (tr.textContent || '').replace(/\u00a0/g, '').trim();
+            if (!text) tr.remove();
+        });
+    }
+
+    /**
+     * 自动加载容器内所有尚未展开的 Ajax 表格（含嵌套出现的表格）。
+     * @param {HTMLElement} container 搜索容器
+     * @param {number} navigationId 当前导航版本号，用于丢弃过期异步结果
+     */
+    async function loadAjaxTables(container, navigationId) {
+        if (!container) return;
+
+        const pending = Array.prototype.slice.call(
+            container.querySelectorAll('table.ajax[data-ajax-source-page]'));
+        for (let i = 0; i < pending.length; i++) {
+            if (!isCurrentNavigation(navigationId)) return;
+
+            const table = pending[i];
+            if (table.dataset.ajaxLoaded === '1')
+                continue;
+
+            const sourceTitle = (table.getAttribute('data-ajax-source-page') || '').trim();
+            if (!sourceTitle)
+                continue;
+
+            table.dataset.ajaxLoaded = '1';
+            let html = '';
+            try {
+                html = await callCSharpAsync('GetPageContentAsync', sourceTitle);
+            } catch (error) {
+                console.warn('Failed to load ajax table content:', sourceTitle, error);
+            }
+            if (!isCurrentNavigation(navigationId)) return;
+
+            if (!html) {
+                // 子页面缺失：保留占位提示和“查看此数据”链接
+                delete table.dataset.ajaxLoaded;
+                continue;
+            }
+
+            applyAjaxTableContent(table, html);
+
+            // 子页面里若还有 Ajax 表格，加入队列继续处理
+            Array.prototype.forEach.call(
+                table.querySelectorAll('table.ajax[data-ajax-source-page]'),
+                function (nested) {
+                    if (nested.dataset.ajaxLoaded !== '1') pending.push(nested);
+                });
+        }
     }
 
     /**

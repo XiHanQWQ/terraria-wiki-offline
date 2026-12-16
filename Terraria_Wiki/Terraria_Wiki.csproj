@@ -19,6 +19,8 @@
 		<TargetFrameworks Condition="'$(TerrariaLocalFramework)' == '' and $([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net11.0-windows10.0.19041.0</TargetFrameworks>
 		<SupportedCultures>zh-CN;en-US</SupportedCultures>
 		<NeutralLanguage>en-US</NeutralLanguage>
+		<!-- 只保留简体中文、繁体中文和英文的本地化资源（MAUI 卫星程序集） -->
+		<SatelliteResourceLanguages>en;zh-Hans;zh-Hant;zh-HK</SatelliteResourceLanguages>
 		<!-- Note for MacCatalyst:
             The default runtime is maccatalyst-x64, except in Release config, in which case the default is maccatalyst-x64;maccatalyst-arm64.
             When specifying both architectures, use the plural <RuntimeIdentifiers> instead of the singular <RuntimeIdentifier>.
@@ -156,6 +158,22 @@
 	<PropertyGroup Condition="$(TargetFramework.Contains('-windows'))">
 		<ApplicationIcon>Resources\AppIcon\appicon.ico</ApplicationIcon>
 	</PropertyGroup>
+
+	<!-- 自包含 Windows App SDK 会把 WinUI 的全部语言 MUI（60+ 个 culture 目录）拷进输出目录。
+	     这里只保留英文（en-us）、简体中文（zh-CN）、繁体中文（zh-TW）。
+	     AddMicrosoftWindowsAppSDKPayloadFilesFromComponents 最后会用
+	     @(MicrosoftWindowsAppSDKFilesExcluded) 从待拷贝列表里剔除文件，
+	     我们在这个目标执行前把其余语言的 .mui 填进去即可（构建与发布都会生效）。 -->
+	<Target Name="_FilterWindowsAppSDKMuiLanguages"
+	        Condition="$(TargetFramework.Contains('-windows'))"
+	        BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+	        DependsOnTargets="GetWindowsAppSDKNativePlatform">
+		<ItemGroup>
+			<_WindowsAppSDKMuiAll Include="%(WindowsAppSdkComponentPackages.Identity)runtimes-framework\win-$(NativePlatform)\native\**\*.mui" />
+			<_WindowsAppSDKMuiKeep Include="%(WindowsAppSdkComponentPackages.Identity)runtimes-framework\win-$(NativePlatform)\native\en-us\*.mui;%(WindowsAppSdkComponentPackages.Identity)runtimes-framework\win-$(NativePlatform)\native\zh-CN\*.mui;%(WindowsAppSdkComponentPackages.Identity)runtimes-framework\win-$(NativePlatform)\native\zh-TW\*.mui" />
+			<MicrosoftWindowsAppSDKFilesExcluded Include="@(_WindowsAppSDKMuiAll)" Exclude="@(_WindowsAppSDKMuiKeep)" />
+		</ItemGroup>
+	</Target>
 
 	<ItemGroup>
 		<AssemblyMetadata Include="ApplicationBuildNumber" Value="$(ApplicationVersion)" />

@@ -161,6 +161,7 @@ namespace Terraria_Wiki.Services
         private void RegisterIframeActions()
         {
             IframeBridge.StructuredActions["PageRedirectAsync"] = async title => await PageRedirectAsync(title);
+            IframeBridge.Actions["GetPageContentAsync"] = GetPageContentAsync;
             IframeBridge.Actions["SyncCurrentWikiPage"] = SyncCurrentWikiPageAsync;
             IframeBridge.Actions["GetRedirectedTitleAndAnchorAsync"] = GetRedirectedTitleAndAnchorAsync;
             IframeBridge.Actions["SaveToTabHistory"] = SaveToTabHistoryAsync;
@@ -216,6 +217,27 @@ namespace Terraria_Wiki.Services
                 Task.Run(async () => await SaveToHistoryAsync(page.Title));
 
             return result;
+        }
+
+        /// <summary>
+        /// 读取词条或重定向目标页面的 HTML，供页面内嵌内容使用（例如 wiki 的 Ajax 表格）。
+        /// 不修改当前词条、标签页或浏览历史。
+        /// </summary>
+        private async Task<string> GetPageContentAsync(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title))
+                return string.Empty;
+
+            title = title.Trim();
+            try
+            {
+                var page = await GetCachedPageAsync(title, GetPageCacheKey(title));
+                return page?.Content ?? string.Empty;
+            }
+            catch
+            {
+                return string.Empty;
+            }
         }
 
         private static string GetPageCacheKey(string title)
